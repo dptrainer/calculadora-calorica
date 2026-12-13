@@ -913,6 +913,10 @@
         <input type="number" id="altura" placeholder="175" min="100" max="220">
       </div>
     </div>
+    <div class="input-group" id="grupo-peso-objetivo" style="display:none;margin-bottom:20px;">
+      <label>Peso objetivo (kg) — opcional</label>
+      <input type="number" id="peso-objetivo" placeholder="70" min="30" max="250">
+    </div>
 
     <!-- ACTIVIDAD -->
     <span class="section-label">3. Nivel de actividad</span>
@@ -958,6 +962,8 @@
         <div class="cal-number" id="res-calorias">0</div>
         <div class="cal-unit">KCAL / DÍA</div>
         <div class="cal-sub" id="res-obj-text"></div>
+        <div id="res-deficit-info" style="display:none;font-size:0.78rem;color:var(--text-muted);margin-top:8px;line-height:1.4;"></div>
+        <div id="res-ritmo" style="display:none;font-size:0.78rem;color:var(--text-muted);margin-top:8px;line-height:1.4;"></div>
         <div id="nota-peso-ref" style="display:none;font-size:0.78rem;color:var(--text-muted);margin-top:8px;line-height:1.4;"></div>
       </div>
 
@@ -985,6 +991,7 @@
           <div class="macro-divider"></div>
           <div class="macro-grams" id="res-prot-g">0g</div>
           <div class="macro-grams-label">Gramos / día</div>
+          <div class="macro-grams-label" id="res-prot-rango" style="display:none;margin-top:6px;text-transform:none;letter-spacing:0;font-size:0.75rem;"></div>
         </div>
         <div class="macro-card carbs">
           <div class="macro-icon">🍚</div>
@@ -1379,6 +1386,8 @@
     ['perder','mantener','ganar'].forEach(x => {
       document.getElementById('obj-'+x).classList.toggle('active', x === o);
     });
+    // Peso objetivo: solo se usa (y se muestra) con "Perder grasa"
+    document.getElementById('grupo-peso-objetivo').style.display = o === 'perder' ? 'block' : 'none';
   }
 
   function switchTab(tab) {
@@ -1417,13 +1426,13 @@
 
     const get = tmb * actividad;
 
-    // Déficit: −15% GET (mín 300, máx 500 kcal) | Superávit: +10% GET (mín 200, máx 350 kcal)
+    // Déficit: −20% GET (mín 300, máx 750 kcal) | Superávit: +10% GET (mín 200, máx 350 kcal)
     let calorias;
     let objText;
     let kcalDiff;
 
     if (objective === 'perder') {
-      kcalDiff = Math.round(Math.min(Math.max(get * 0.15, 300), 500));
+      kcalDiff = Math.round(Math.min(Math.max(get * 0.20, 300), 750));
       calorias = Math.round(get - kcalDiff);
       objText = `Déficit calórico para pérdida de grasa gradual (−${kcalDiff} kcal)`;
     } else if (objective === 'ganar') {
@@ -1442,9 +1451,16 @@
     const usarPesoRef = imc >= 25;
     const pesoMacros = usarPesoRef ? pesoRef : peso;
 
-    // Proteína: déficit 2,0 g/kg | mantenimiento y superávit 1,8 g/kg
-    const protRatio = objective === 'perder' ? 2.0 : 1.8;
-    const protG = Math.round(protRatio * pesoMacros);
+    // Peso objetivo (opcional, solo "Perder grasa"): si es válido, la proteína se calcula con ese peso
+    const pesoObjInput = parseFloat(document.getElementById('peso-objetivo').value);
+    const usarPesoObj = objective === 'perder' && pesoObjInput >= 30 && pesoObjInput < peso;
+    const pesoProt = usarPesoObj ? pesoObjInput : pesoMacros;
+
+    // Proteína (g/kg, valor del medio y rango):
+    // perder 2,0 (1,8–2,2) | mantener 1,6 (1,4–2,0; Jäger 2017, ISSN) | ganar 1,8 (1,6–2,2; Morton 2018, Iraki 2019)
+    const PROT = { perder: [2.0, 1.8, 2.2], mantener: [1.6, 1.4, 2.0], ganar: [1.8, 1.6, 2.2] };
+    const [protRatio, protMin, protMax] = PROT[objective];
+    const protG = Math.round(protRatio * pesoProt);
     const protKcal = protG * 4;
 
     // Grasa g/kg según objetivo y sexo; piso 20% y techo 35% kcal totales
@@ -1483,10 +1499,40 @@
     document.getElementById('res-carb-g').innerHTML = carbG + '<span class="unit-g">g</span>';
     document.getElementById('res-fat-g').innerHTML  = fatG  + '<span class="unit-g">g</span>';
 
-    // Nota peso de referencia (solo cuando IMC >= 25)
+    // Déficit explícito + ritmo de bajada (solo "Perder grasa")
+    const fmt1 = n => n.toLocaleString('es-AR', { maximumFractionDigits: 1 });
+    const defEl = document.getElementById('res-deficit-info');
+    const ritmoEl = document.getElementById('res-ritmo');
+    const rangoEl = document.getElementById('res-prot-rango');
+    if (objective === 'perder') {
+      const pctDef = Math.round(kcalDiff / get * 100);
+      document.getElementById('res-obj-text').textContent =
+        `Déficit calórico: ${kcalDiff.toLocaleString('es-AR')} kcal por día (${pctDef} % de tu gasto diario)`;
+      defEl.textContent = 'El déficit calórico es comer menos energía de la que gastás, sostenido en el tiempo.';
+      defEl.style.display = 'block';
+      // Ritmo con SU déficit: déficit diario × 7 / 7700 kcal por kg de grasa, redondeado a 10 g
+      const bajaSemana = Math.round(kcalDiff * 7 / 7700 * 1000 / 10) * 10;
+      const bajMin = Math.round(peso * 0.005 * 1000 / 10) * 10;
+      const bajMax = Math.round(peso * 0.01 * 1000 / 10) * 10;
+      const g = n => n.toLocaleString('es-AR');
+      ritmoEl.textContent = `Con este déficit vas a bajar unos ${g(bajaSemana)} g por semana. Lo recomendado es entre el 0,5 y el 1 % de tu peso: ${g(bajMin)} a ${g(bajMax)} g.`;
+      ritmoEl.style.display = 'block';
+    } else {
+      defEl.style.display = 'none';
+      ritmoEl.style.display = 'none';
+    }
+    const fmtR = n => n.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    rangoEl.textContent = `Rango: ${Math.round(protMin * pesoProt)} a ${Math.round(protMax * pesoProt)} g (${fmtR(protMin)} a ${fmtR(protMax)} g por kilo)`;
+    rangoEl.style.display = 'block';
+
+    // Nota peso de referencia (IMC >= 25) y peso objetivo
     const notaEl = document.getElementById('nota-peso-ref');
     if (notaEl) {
-      if (usarPesoRef) {
+      if (usarPesoObj) {
+        notaEl.textContent = `Proteína calculada sobre tu peso objetivo (${fmt1(pesoObjInput)} kg).` +
+          (usarPesoRef ? ` Grasas calculadas sobre tu peso de referencia (${pesoRef.toFixed(1)} kg, IMC 25) porque tu IMC actual es ${imc.toFixed(1)}.` : '');
+        notaEl.style.display = 'block';
+      } else if (usarPesoRef) {
         notaEl.textContent = `Proteína y grasas calculadas sobre tu peso de referencia (${pesoRef.toFixed(1)} kg, IMC 25) porque tu IMC actual es ${imc.toFixed(1)}.`;
         notaEl.style.display = 'block';
       } else {
